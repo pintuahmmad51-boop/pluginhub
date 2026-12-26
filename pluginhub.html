@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PluginHub</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--card:#14141d;--line:#2a2a40;--acc:#7c5cff}
+body{margin:0;background:#09090d;color:#ececf6;font:15px/1.55 system-ui,sans-serif;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+a{color:inherit;text-decoration:none}
+.demo{background:#211a45;padding:6px 16px;font-size:13px;text-align:center}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line)}
+nav .logo{margin-right:auto;font-size:21px;font-weight:800;color:#a995ff}
+main,footer{max-width:960px;margin:auto;padding:16px}
+h1{font-size:clamp(28px,7vw,44px);line-height:1.1;margin:16px 0 8px}
+input,select,textarea{width:100%;margin:5px 0;padding:11px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:inherit;font:inherit}
+button{border:0;border-radius:10px;padding:9px 14px;margin:3px 0;background:linear-gradient(90deg,var(--acc),#3f7bf0);color:#fff;font:600 14px system-ui,sans-serif;cursor:pointer}
+button:hover{filter:brightness(1.15)}
+button.alt{background:var(--card);border:1px solid var(--line)}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));margin-top:10px}
+.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:10px 0;overflow-wrap:anywhere}
+.grid .card{margin:0;transition:.2s}
+.grid a.card:hover{border-color:var(--acc);transform:translateY(-3px)}
+.mut{color:#9d9db5;font-size:13px}
+.err{color:#ff8291}
+.pre{white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div class="demo">Demo only: accounts and uploads stay in this browser.</div>
+<nav id="nav"></nav>
+<main id="main"><p class="mut">Loading…</p></main>
+<footer class="mut">PluginHub is not an official Minecraft product and is not approved by or associated with Mojang or Microsoft.</footer>
+<script>
+const CATS=['Plugin','Skript','Config','Resource Pack','Map','Datapack','Other'],SW=['Paper','Spigot','Purpur','Fabric','Forge','Any'];
+const EXT={Plugin:/\.jar$/i,Skript:/\.sk$/i,Config:/\.ya?ml$/i};
+let S={users:[],res:[],me:null},idb=null,page='home',arg=null;
+const $=id=>document.getElementById(id),val=id=>$(id).value.trim(),err=t=>$('err').textContent=t;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const me=()=>S.users.find(u=>u.id===S.me&&!u.banned);
+const find=id=>S.res.find(r=>r.id===id);
+const sum=a=>a.reduce((n,r)=>n+r.dl,0);
+const avg=r=>r.reviews.length?r.reviews.reduce((n,v)=>n+v.stars,0)/r.reviews.length:0;
+const opts=a=>a.map(x=>`<option>${x}</option>`).join('');
+const link=(r,cls,inner)=>`<a href="#" class="${cls}" data-a="view" data-v="${r.id}">${inner}</a>`;
+const card=r=>link(r,'card',`<b>${esc(r.title)}</b><div class="mut">${r.cat} by ${esc(r.author)}</div><div class="mut">${r.reviews.length?'★ '+avg(r).toFixed(1):'Not rated'}, ${r.dl} downloads</div>`);
+
+// Saved in IndexedDB; kept in memory only if the viewer blocks storage
+function openDB(){return new Promise(done=>{try{const q=indexedDB.open('pluginhub',1);q.onupgradeneeded=()=>q.result.createObjectStore('s');q.onsuccess=()=>done(q.result);q.onerror=()=>done(null)}catch{done(null)}setTimeout(done,1500,null)})}
+async function load(){idb=await openDB();if(idb)await new Promise(done=>{const q=idb.transaction('s').objectStore('s').get('db');q.onsuccess=()=>{S=q.result||S;done()};q.onerror=done})}
+const save=()=>{try{idb&&idb.transaction('s','readwrite').objectStore('s').put(S,'db')}catch{}};
+async function hash(s){try{const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].join('.')}catch{let h=5381;for(const c of s)h=h*33^c.charCodeAt(0);return'w'+(h>>>0)}}
+async function check(cat,f){
+  if(!f)return'Choose a file.';
+  if(!f.size||f.size>20*1024*1024)return'File must be under 20 MB and not empty.';
+  if(!(EXT[cat]||/\.zip$/i).test(f.name))return'Wrong file type for this category.';
+  const b=new Uint8Array(await f.arrayBuffer());
+  if(/\.(jar|zip)$/i.test(f.name))return b.slice(0,4).join()==='80,75,3,4'?'':'Not a valid JAR or ZIP file.';
+  try{if(!b.includes(0)){new TextDecoder('utf-8',{fatal:true}).decode(b);return''}}catch{}
+  return'Not a UTF-8 text file.';
+}
+
+const P={
+home(){
+  const a=S.res.filter(r=>r.status==='approved'),d={};
+  a.forEach(r=>d[r.author]=(d[r.author]||0)+r.dl);
+  return`<h1>Find your server’s next plugin</h1><p class="mut">${a.length} resources, ${sum(a)} downloads, ${S.users.length} members</p>
+  <input id="q" placeholder="Search resources or developers"><select id="cat"><option value="">All categories</option>${opts(CATS)}</select>
+  <select id="sort"><option value="new">Newest</option><option value="dl">Most downloaded</option><option value="rate">Highest rated</option></select><div class="grid" id="grid"></div>`
+  +(a.length?'<h2>Popular developers</h2>'+Object.entries(d).sort((x,y)=>y[1]-x[1]).slice(0,5).map(([n,c])=>`<div class="card">${esc(n)} <span class="mut">${c} downloads</span></div>`).join(''):'');
+},
+view(){
+  const r=find(arg),u=me();
+  if(!r||r.status!=='approved'&&!(u&&(u.admin||u.id===r.by)))return'<h1>Page not found</h1>';
+  return`<h1>${esc(r.title)}</h1><p class="mut">${r.cat} v${esc(r.ver)} by ${esc(r.author)}. ${r.sw}, Minecraft ${esc(r.mc)}. ${r.dl} downloads.</p>
+  <button data-a="dl" data-v="${r.id}">Download ${esc(r.fname)}</button> ${u?`<button class="alt" data-a="fav" data-v="${r.id}">${u.favs.includes(r.id)?'Remove from favorites':'Add to favorites'}</button>`:''}
+  <div class="card"><h3>Description</h3><p class="pre">${esc(r.desc)}</p><h3>Installation</h3><p class="pre">${esc(r.inst)}</p></div><h2>Reviews</h2>`
+  +(r.reviews.map(v=>`<div class="card">${'★'.repeat(v.stars)} <b>${esc(v.name)}</b><div class="pre">${esc(v.text)}</div></div>`).join('')||'<p class="mut">No reviews yet.</p>')
+  +(u&&u.id!==r.by&&r.status==='approved'&&!r.reviews.some(v=>v.by===u.id)?`<select id="st">${[5,4,3,2,1].map(n=>`<option value="${n}">${'★'.repeat(n)}</option>`).join('')}</select><textarea id="tx" maxlength="500" placeholder="Your review"></textarea><button data-a="review" data-v="${r.id}">Post review</button>`:'');
+},
+login:()=>`<h1>Log in</h1><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password"><p class="err" id="err"></p><button data-a="doLogin" data-enter>Log in</button>`,
+reg:()=>`<h1>Create account</h1><p class="mut">Don’t use a real password. The first account becomes the admin.</p><input id="nm" placeholder="Username"><input id="em" type="email" placeholder="Email"><input id="pw" type="password" placeholder="Password (10+ characters)"><p class="err" id="err"></p><button data-a="doReg" data-enter>Create account</button>`,
+dash(){
+  const u=me(),mine=S.res.filter(r=>r.by===u.id),favs=S.res.filter(r=>u.favs.includes(r.id)&&r.status==='approved');
+  return`<h1>Dashboard</h1><p class="mut">${mine.length} uploads, ${sum(mine)} downloads</p>`
+  +mine.map(r=>`<div class="card">${link(r,'',`<b>${esc(r.title)}</b>`)} <span class="mut">${r.status}, ${r.dl} downloads</span> <button class="alt" data-a="del" data-v="${r.id}">Delete</button></div>`).join('')
+  +(favs.length?`<h2>Favorites</h2><div class="grid">${favs.map(card).join('')}</div>`:'')
+  +`<h2>Upload a resource</h2><input id="t" maxlength="80" placeholder="Title"><select id="c">${opts(CATS)}</select><select id="sw">${opts(SW)}</select>
+  <input id="mc" placeholder="Minecraft version, e.g. 1.21.11 or 26.1"><input id="ver" placeholder="Resource version, e.g. 1.0.0">
+  <textarea id="d" rows="4" placeholder="Description and features"></textarea><textarea id="i" rows="3" placeholder="Installation instructions"></textarea>
+  <p class="mut">.jar for plugins, .sk for Skripts, .yml for configs, .zip for everything else.</p><input id="f" type="file" accept=".jar,.sk,.yml,.yaml,.zip"><p class="err" id="err"></p><button data-a="upload">Submit for review</button>`;
+},
+admin:()=>'<h1>Moderation</h1>'
+  +(S.res.filter(r=>r.status!=='rejected').sort((a,b)=>(a.status!=='pending')-(b.status!=='pending')).map(r=>`<div class="card">${link(r,'',`<b>${esc(r.title)}</b>`)} <span class="mut">${r.status}, by ${esc(r.author)}</span><div>${r.status==='pending'?`<button data-a="ok" data-v="${r.id}">Approve</button> `:''}<button class="alt" data-a="no" data-v="${r.id}">${r.status==='pending'?'Reject':'Remove'}</button></div></div>`).join('')||'<p class="mut">Nothing to review.</p>')
+  +'<h2>Users</h2>'+S.users.map(x=>`<div class="card">${esc(x.name)} <span class="mut">${esc(x.email)}</span> ${x.admin?'<span class="mut">(admin)</span>':`<button class="alt" data-a="ban" data-v="${x.id}">${x.banned?'Unban':'Ban'}</button>`}</div>`).join('')
+};
+
+function render(){
+  const u=me();
+  if(page==='dash'&&!u||page==='admin'&&!u?.admin)page='login';
+  $('nav').innerHTML='<a href="#" class="logo" data-a="home">PluginHub</a>'+(u?`<button class="alt" data-a="dash">Dashboard</button>${u.admin?'<button class="alt" data-a="admin">Admin</button>':''}<button class="alt" data-a="out">Log out</button>`:'<button class="alt" data-a="login">Log in</button><button data-a="reg">Register</button>');
+  $('main').innerHTML=P[page]();
+  if(page==='home')grid();
+}
+function grid(){
+  const q=val('q').toLowerCase(),c=val('cat'),s=val('sort');
+  const list=S.res.filter(r=>r.status==='approved'&&(!c||r.cat===c)&&(r.title+' '+r.author).toLowerCase().includes(q))
+    .sort((a,b)=>s==='dl'?b.dl-a.dl:s==='rate'?avg(b)-avg(a):b.at-a.at);
+  $('grid').innerHTML=list.map(card).join('')||(S.res.length?'<p class="mut">No approved resources match.</p>':'<div class="card">Nothing here yet. Register and upload, or preview the layout.<br><button class="alt" data-a="sample">Load samples</button></div>');
+}
+
+const go=(p,a)=>{page=p;arg=a;render();scrollTo(0,0)};
+const setStatus=(id,s)=>{find(id).status=s;save();render()};
+const A={
+home:()=>go('home'),login:()=>go('login'),reg:()=>go('reg'),dash:()=>go('dash'),admin:()=>go('admin'),view:id=>go('view',id),
+out:()=>{S.me=null;save();go('home')},
+async doReg(){
+  const name=val('nm'),email=val('em').toLowerCase(),pw=$('pw').value;
+  if(!/^\w{3,20}$/.test(name))return err('Username: 3–20 letters, numbers or _.');
+  if(!/^\S+@\S+\.\S+$/.test(email))return err('Enter a valid email.');
+  if(pw.length<10)return err('Password needs at least 10 characters.');
+  if(S.users.some(u=>u.email===email||u.name.toLowerCase()===name.toLowerCase()))return err('Username or email already taken.');
+  const id=uid(),salt=uid(),hashed=await hash(salt+pw);
+  S.users.push({id,name,email,salt,pw:hashed,admin:!S.users.length,favs:[]});
+  S.me=id;save();go('dash');
+},
+async doLogin(){
+  const u=S.users.find(u=>u.email===val('em').toLowerCase());
+  if(!u||u.pw!==await hash(u.salt+$('pw').value))return err('Wrong email or password.');
+  if(u.banned)return err('This account is banned.');
+  S.me=u.id;save();go('dash');
+},
+async upload(){
+  const u=me(),f=$('f').files[0],r={title:val('t'),cat:val('c'),sw:val('sw'),mc:val('mc'),ver:val('ver'),desc:val('d'),inst:val('i')};
+  if(Object.values(r).some(x=>!x))return err('Fill in every field.');
+  const problem=await check(r.cat,f);
+  if(problem)return err(problem);
+  S.res.push({...r,id:uid(),by:u.id,author:u.name,file:f,fname:f.name,status:'pending',dl:0,at:Date.now(),reviews:[]});
+  save();go('dash');
+},
+dl(id){
+  const r=find(id),a=document.createElement('a');
+  a.href=URL.createObjectURL(r.file);a.download=r.fname;
+  document.body.append(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+  if(r.status==='approved'){r.dl++;save();render()}
+},
+fav(id){const f=me().favs,i=f.indexOf(id);i<0?f.push(id):f.splice(i,1);save();render()},
+review(id){
+  const u=me(),text=val('tx');
+  if(!text){$('tx').placeholder='Write something first';return}
+  find(id).reviews.push({by:u.id,name:u.name,stars:+val('st'),text});save();render();
+},
+del(id,b){
+  if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Tap again to delete';return}
+  S.res=S.res.filter(r=>r.id!==id);save();render();
+},
+ok:id=>setStatus(id,'approved'),
+no:id=>setStatus(id,'rejected'),
+ban(id){const x=S.users.find(u=>u.id===id);x.banned=!x.banned;save();render()},
+sample(){
+  [['Sample: Welcome Skript','Skript','welcome.sk','on join:\n    send "Welcome, %player%!" to player\n'],
+   ['Sample: Hello command','Skript','hello.sk','command /hello:\n    trigger:\n        send "Hello!" to player\n'],
+   ['Sample: Server settings','Config','settings.yml','motd: "Welcome"\n']]
+  .forEach(([title,cat,fname,text])=>S.res.push({id:uid(),title,cat,fname,file:new Blob([text]),sw:'Paper',mc:'1.21.11',ver:'1.0.0',desc:'A sample entry to preview the layout.',inst:'Example only.',by:'sample',author:'SampleDev',status:'approved',dl:0,at:Date.now(),reviews:[]}));
+  save();render();
+}
+};
+
+addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b){e.preventDefault();A[b.dataset.a](b.dataset.v,b)}});
+addEventListener('input',e=>{if(['q','cat','sort'].includes(e.target.id))grid()});
+addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')document.querySelector('[data-enter]')?.click()});
+load().then(render);
+</script>
+</body>
+</html>
